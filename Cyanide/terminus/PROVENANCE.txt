@@ -11,3 +11,18 @@ Local modifications in Cyanide:
   header cpu-subtype word retargeted from 11 to 10 (the subtype used by the
   device's native H18 models). Everything else is byte-identical.
 - tools/terminus/device_profiles/iphone18,2-24a446.json: derivation evidence.
+- sources/krw/target_profile.m: added iphone13,2-24A446 (iPhone 12, A14/H13,
+  KRW runtime-validated on hardware; backend exposes it through
+  TerminusSelfTest only until Cyanide's A14 RemoteCall offsets are ported).
+- resources/read_h13_template.hwx, resources/zero_h13_template.hwx: H13
+  carriers from the Terminus H13 fork (hashes pinned by the profile).
+- sources/krw/transport.m: H13 compiler-clone architecture/route, serialized
+  clone loads on the cleanup queue, unload outside @synchronized(self), and
+  deferred package removal to avoid the 24A446 ANE deadlocks.
+- third_party/libgrabkernel2/src/appledb.m: pinned Apple CDN firmware URLs for
+  the 24A446/24A437 H13 builds while appledb's per-build endpoint is missing.
+- tools/terminus/device_profiles/iphone13,2-24a446.json: H13 derivation and
+  on-device KRW validation evidence.
+- Cyanide TerminusSelfTest on a physical iPhone 12 (2026-12-27): KASLR,
+  write64_exact, bulk_session_begin and the kernel-header self-test passed;
+  Cyanide's process-viewer/RemoteCall/tweak paths remain unported for A14.

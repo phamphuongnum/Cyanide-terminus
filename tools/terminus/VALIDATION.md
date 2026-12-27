@@ -8,6 +8,7 @@ The Terminus backend in Cyanide is gated by exact machine/build rows in
 | iPhone 11 / 11 Pro / SE (2nd gen) | 27.2.1 | `24B156` | iPhone 11 Pro: Terminus KRW, kernel-header read, bulk session, and fast SpringBoard lookup validated. RemoteCall init is being ported to the Terminus H12 max/exact carriers; the latest build is awaiting a clean on-device run. `iPhone12,1` / `iPhone12,8` use the same A13 offsets and have allproc anchors, but have not been run in Cyanide. |
 | iPhone 17 Pro Max (`iPhone18,2`) | 27.0.1 | `24A446` | Candidate, not yet runtime-validated in Cyanide |
 | iPhone 15 Pro / 15 Pro Max (`iPhone16,1` / `iPhone16,2`) | 27.0.1 | `24A446` | Experimental fork addition. `iPhone16,1` (D73AP) has the same 24A446 kernelcache as `iPhone16,2` (SHA-256 `71d3232a...feea6f243`) and uses the A17 Pro term from upstream Terminus PR #33 (primitive + Demo overlay validated on a physical iPhone 15 Pro) and PR #15 (iPhone 15 Pro Max primitive). Cyanide's offsets.m branch and PID-hash SpringBoard lookup mirror those records, but the full Cyanide chain has not been run on a 15 Pro yet. |
+| iPhone 12 (`iPhone13,2`) | 27.0.1 | `24A446` | H13 Terminus KRW profile and carriers; Cyanide KRW self-test passed on a physical iPhone 12. The integration branch adds the generated lara-f2 A14 offsets/allproc/PID-hash and RemoteCall wiring; process-viewer/tweaks are not validated yet. |
 
 ## Build
 
@@ -101,6 +102,37 @@ subtype is 10. The profile has **not** been run on hardware yet.
 If the ANE model admission fails, the log will stop before any kernel write.
 The candidate should remain disabled in `terminus_backend.m` until the
 on-device read/write/proof and cleanup pass.
+
+## iPhone 12 (27.0.1, `24A446`) - kernel R/W self-test only
+
+The profile is `iphone13,2-24A446`. Its kernel addresses, H13 carriers
+(`read_h13_template` / `zero_h13_template`), HWX subtype 4 and kernel I/O
+geometry were validated on a physical iPhone 12 with the Terminus H13 fork on
+2026-12-27: KASLR PASS, `write64_exact` PASS, KBULK PROBE PASS and KRW_API
+PROBE PASS, capabilities `0xbff`. The derivation record is
+`device_profiles/iphone13,2-24a446.json`.
+
+Cyanide's A14 RemoteCall, process-viewer and tweak offsets are not ported, so
+`terminus_backend_target_supported()` admits this row only when
+`TerminusSelfTest` is enabled. Launch Cyanide with `-TerminusSelfTest YES`
+(without `-TerminusRemoteCallSelfTest`); the automatic diagnostic should log
+`[TERMINUS] starting profile=iphone13,2-24A446`, complete `krw_init`, open the
+bulk read session, and report `self-test: ... magic=0x100000cfeedfacf PASS`.
+The `TerminusPidHashSelfTest` and `TerminusVMDump` launch flags still contain
+offset constants for other builds; do not use them on this device.
+
+**Cyanide 2.0.0 self-test, 2026-12-27:** the H13 row was run on the same
+physical iPhone 12 through a test build whose only change was defaulting
+`TerminusSelfTest` so a sideloaded launch could reach the diagnostic. The run
+passed: `profile=iphone13,2-24A446`, KASLR slide `0x34470000`, base
+`0xfffffff03b47c000`, `KRW_API INIT ready ... capabilities=0xbff` in 25.8 s,
+`write64_exact PASS`, `bulk_session_begin PASS`, and
+`self-test: ... magic=0x100000cfeedfacf PASS` in 28.7 s. This validates the
+H13 profile, both H13 carriers, the compiler-clone transport, KASLR download
+and the KRW diagnostic inside Cyanide. It does not validate Cyanide's normal
+process-viewer, RemoteCall or tweak paths: after the diagnostic returns they
+still report `KSAFE kernel proc not found` / `SpringBoard proc=0` because the
+A14 offsets, allproc anchor and A14 RemoteCall path are not ported.
 
 ## What is not yet ported
 
