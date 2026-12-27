@@ -566,10 +566,15 @@ static BOOL Write64(NSMutableData *data, NSUInteger offset, uint64_t value) {
     return YES;
 }
 
+static BOOL UsesH13NativeReadCarrier(const KRWTargetProfile *profile) {
+    return profile && profile->readTemplate &&
+        strcmp(profile->readTemplate, "read_h13_template") == 0;
+}
+
 static BOOL UsesH12NativeReadCarrier(const KRWTargetProfile *profile) {
     return profile && profile->readTemplate &&
         (strcmp(profile->readTemplate, "read_h12_template") == 0 ||
-         strcmp(profile->readTemplate, "read_h13_template") == 0);
+         UsesH13NativeReadCarrier(profile));
 }
 
 static BOOL UsesH12NativeZeroCarrier(const KRWTargetProfile *profile) {
@@ -3518,8 +3523,8 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     }
     // Keep every store through the profiled result register inside the owned
     // HOST_VM_INFO64 snapshot. 24B156 uses the enclosing frame's saved x27
-    // (planes 235/236), while
-    // 24A94425 writes its result object through saved x26 (planes 237/238).
+    // (planes 235/236), while 24A94425 and the validated H13/A14 carrier
+    // write its result object through saved x26 (planes 237/238).
     // Both callers place the returned halves at +0x48/+0x90, and all six
     // potentially touched qwords are captured below.
     uint64_t forgedReadSink = relay;
@@ -3527,9 +3532,12 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     uint32_t readSinkHighPlane = _profile->readSinkHighPlane;
     uint32_t readContextLowPlane = 251;
     uint32_t readContextHighPlane = readContextLowPlane + 1;
+    BOOL h13NativeReadCarrier = UsesH13NativeReadCarrier(_profile);
     if (readSinkHighPlane != readSinkLowPlane + 1 ||
-        (h12NativeReadCarrier ? readSinkLowPlane != 235 :
-         (readSinkLowPlane != 235 && readSinkLowPlane != 237))) {
+        (h13NativeReadCarrier
+            ? (readSinkLowPlane != 235 && readSinkLowPlane != 237)
+            : (h12NativeReadCarrier ? readSinkLowPlane != 235 :
+               (readSinkLowPlane != 235 && readSinkLowPlane != 237)))) {
         return [self fail:@"profile read sink planes are unsupported"
                          code:34 error:error];
     }
