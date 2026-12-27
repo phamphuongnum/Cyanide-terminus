@@ -93,7 +93,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Cyanide-2.0.16-h13-remote-selftest-unsigned-ipa
+          name: Cyanide-2.0.16-h13-remote-log-selftest-unsigned-ipa
           path: build/Cyanide-*.ipa
           if-no-files-found: error
           retention-days: 7
@@ -102,7 +102,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Cyanide-2.0.16-h13-remote-selftest-build-log
+          name: Cyanide-2.0.16-h13-remote-log-selftest-build-log
           path: build.log
           if-no-files-found: ignore
           retention-days: 7
