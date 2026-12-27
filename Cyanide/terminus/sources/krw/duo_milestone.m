@@ -6911,6 +6911,9 @@ static BOOL RCSetExceptionPortWithTRODance(
     if (actionsMayBeInstalled) *actionsMayBeInstalled = NO;
     if (dummyMutexSafe) *dummyMutexSafe = YES;
     if (helperReleased) *helperReleased = NO;
+    RCLog(logger,
+        @"RC DUO ARM begin targetTro=0x%016llx ctid=0x%x masks=0x%x port=0x%x",
+        targetTro, targetCtid, (unsigned)masks, exceptionPort);
 
     void *setPorts = dlsym(RTLD_DEFAULT, "thread_set_exception_ports");
     if (!setPorts) {
@@ -6930,6 +6933,7 @@ static BOOL RCSetExceptionPortWithTRODance(
         goto cleanup;
     }
     helperMach = pthread_mach_thread_np(helperPthread);
+    RCLog(logger, @"RC DUO ARM helper-created mach=0x%x", helperMach);
     if (!MACH_PORT_VALID(helperMach) ||
         !RCReadSessionBegin(error, @"TRO helper resolution")) {
         goto cleanup;
@@ -6939,6 +6943,8 @@ static BOOL RCSetExceptionPortWithTRODance(
         goto cleanup;
     if (!RCReadSessionEnd(error, @"TRO helper resolution")) goto cleanup;
     readSessionOpen = NO;
+    RCLog(logger, @"RC DUO ARM helper-resolved thread=0x%016llx",
+        helperThread);
     uint64_t dummyMutex = 0;
 
     RCDuoThreadState state = {0};
@@ -6967,6 +6973,8 @@ static BOOL RCSetExceptionPortWithTRODance(
     state.x[2] = exceptionPort;
     state.x[3] = behavior;
     state.x[4] = flavor;
+    RCLog(logger, @"RC DUO ARM helper-state-ready thread=0x%016llx dummy=0x%016llx",
+        helperThread, dummyThread);
     if (!RCSetThreadState(helperMach, helperThread, &state, error)) {
         goto cleanup;
     }
@@ -7823,6 +7831,8 @@ static BOOL RCDuoClearInstalledHandler(
             @"handler clear could not read current thread_ro");
         return NO;
     }
+    RCLog(logger, @"RC DUO CLEAR begin tro=0x%016llx ctid=0x%x",
+        currentTro, targetCtid);
     BOOL clearActions = NO, clearDummySafe = YES, clearHelperReleased = NO;
     BOOL passed = RCSetExceptionPortWithTRODance(
         selfTask, targetTask, targetThread, currentTro, targetCtid,
@@ -7830,6 +7840,9 @@ static BOOL RCDuoClearInstalledHandler(
         EXCEPTION_STATE | MACH_EXCEPTION_CODES, ARM_THREAD_STATE64, NULL,
         &clearActions, &clearDummySafe, &clearHelperReleased,
         logger, &clearError);
+    RCLog(logger,
+        @"RC DUO CLEAR tro-dance returned passed=%d actions=%d safe=%d released=%d",
+        passed, clearActions, clearDummySafe, clearHelperReleased);
     if (!passed || !clearDummySafe) {
         if (error) *error = clearError ?: RCError(171,
             @"handler clear TRO dance did not complete safely");
