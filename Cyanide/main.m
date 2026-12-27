@@ -100,6 +100,15 @@ configurationForConnectingSceneSession:(UISceneSession *)session
 int main(int argc, char * argv[]) {
     @autoreleasepool {
         CyanideLanguageInstall();
+        // TEST BRANCH ONLY (test/h13-full-remote-selftest): sideloaded apps
+        // cannot receive devicectl/Xcode launch arguments. Enable the KRW
+        // self-test and, after it passes, the Duo RemoteCall diagnostic.
+        // No tweak is applied by this run.
+        [[NSUserDefaults standardUserDefaults]
+            registerDefaults:@{
+                @"TerminusSelfTest": @YES,
+                @"TerminusRemoteCallSelfTest": @YES,
+            }];
     }
     // Round 31: FIRST executable statement — before UIApplicationMain, before
     // any app code. If the black-screen-with-no-headers failure reproduces,
