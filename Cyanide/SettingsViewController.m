@@ -3005,6 +3005,12 @@ NSString *settings_unsupported_message(void)
 #if CYANIDE_VPHONE_DEBUG
     return [NSString stringWithFormat:@"VPhone debug build is bypassing Cyanide's iOS version gate on iOS %@.", version];
 #endif
+    if (settings_compare_system_version(@"27.3") != NSOrderedAscending) {
+        return [NSString stringWithFormat:
+            @"Not supported on iOS %@: Apple fixed the ANE plane-ID bug in "
+             "iOS 27.3 beta 1. Supported iOS 27 range is 27.0 - 27.2.1.",
+            version];
+    }
     if (settings_compare_system_version(@"27.0") != NSOrderedAscending) {
         return [NSString stringWithFormat:
             @"Not supported yet on iOS %@: this device/build has no validated "

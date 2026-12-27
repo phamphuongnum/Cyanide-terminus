@@ -69,7 +69,7 @@ jobs:
       - name: Upload unsigned IPA
         uses: actions/upload-artifact@v4
         with:
-          name: Cyanide-iphone16-1-24a446-v2.0.10-unsigned-ipa-${{ inputs.runner || 'macos-26-intel' }}
+          name: Cyanide-iphone16-1-24a446-v2.0.11-unsigned-ipa-${{ inputs.runner || 'macos-26-intel' }}
           path: build/Cyanide-*.ipa
           if-no-files-found: error
           retention-days: 14
