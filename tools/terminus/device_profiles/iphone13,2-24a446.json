@@ -102,10 +102,23 @@
   "templates_validated": true,
   "cyanide": {
     "integration": "TerminusSelfTest only; Cyanide RemoteCall/offset tables for A14 are not ported",
-    "validated_in_cyanide": false
+    "validated_in_cyanide": true,
+    "validated_scope": "TerminusSelfTest kernel read/write diagnostic",
+    "self_test": {
+      "date": "2026-12-27",
+      "version": "2.0.0",
+      "kernel_base": "0xfffffff03b47c000",
+      "kernel_slide": "0x34470000",
+      "capabilities": "0xbff",
+      "kASLR": "PASS",
+      "write64_exact": "PASS",
+      "bulk_session_begin": "PASS",
+      "magic": "0x100000cfeedfacf",
+      "result": "PASS"
+    }
   },
   "not_validated": [
-    "Cyanide RemoteCall, process-viewer and tweak paths on iPhone 12 / A14 are not ported.",
-    "The TerminusSelfTest kernel read/write run in Cyanide has not yet been executed on this device."
+    "Cyanide RemoteCall, process-viewer and tweak paths on iPhone 12 / A14 are not ported; after the self-test they still fail with KSAFE kernel proc not found / SpringBoard proc=0.",
+    "Tweak application in Cyanide has not been run on this device."
   ]
 }

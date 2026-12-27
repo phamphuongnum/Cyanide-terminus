@@ -23,3 +23,6 @@ Local modifications in Cyanide:
   the 24A446/24A437 H13 builds while appledb's per-build endpoint is missing.
 - tools/terminus/device_profiles/iphone13,2-24a446.json: H13 derivation and
   on-device KRW validation evidence.
+- Cyanide TerminusSelfTest on a physical iPhone 12 (2026-12-27): KASLR,
+  write64_exact, bulk_session_begin and the kernel-header self-test passed;
+  Cyanide's process-viewer/RemoteCall/tweak paths remain unported for A14.

@@ -120,10 +120,18 @@ bulk read session, and report `self-test: ... magic=0x100000cfeedfacf PASS`.
 The `TerminusPidHashSelfTest` and `TerminusVMDump` launch flags still contain
 offset constants for other builds; do not use them on this device.
 
-The Cyanide integration itself has not yet been run on hardware. If startup
-stops at KASLR, the pinned `24A446` firmware URL in
-`third_party/libgrabkernel2/src/appledb.m` is the path to check. If it stops at
-ANE initialization, capture the first `KRW`/`HWX_LAYOUT` failure line.
+**Cyanide 2.0.0 self-test, 2026-12-27:** the H13 row was run on the same
+physical iPhone 12 through a test build whose only change was defaulting
+`TerminusSelfTest` so a sideloaded launch could reach the diagnostic. The run
+passed: `profile=iphone13,2-24A446`, KASLR slide `0x34470000`, base
+`0xfffffff03b47c000`, `KRW_API INIT ready ... capabilities=0xbff` in 25.8 s,
+`write64_exact PASS`, `bulk_session_begin PASS`, and
+`self-test: ... magic=0x100000cfeedfacf PASS` in 28.7 s. This validates the
+H13 profile, both H13 carriers, the compiler-clone transport, KASLR download
+and the KRW diagnostic inside Cyanide. It does not validate Cyanide's normal
+process-viewer, RemoteCall or tweak paths: after the diagnostic returns they
+still report `KSAFE kernel proc not found` / `SpringBoard proc=0` because the
+A14 offsets, allproc anchor and A14 RemoteCall path are not ported.
 
 ## What is not yet ported
 
