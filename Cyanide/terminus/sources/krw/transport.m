@@ -12,6 +12,10 @@
 static NSString *const KRWTransportErrorDomain = @"com.0xjohnny.krw.transport";
 static const NSUInteger KRWLoadRetryLimit = 5;
 static const NSUInteger KRWPendingUnloadHighWater = 4;
+// RemoteCall on H13/A14 keeps its ANE models held so delayed unloads cannot
+// race the compiler-clone loads. Flush the oldest half at this watermark so
+// the program slots stay bounded during a long bulk-read session.
+static const NSUInteger KRWHeldUnloadFlushWatermark = 32;
 static const useconds_t KRWLoadRetryDelayUS = 400 * 1000;
 static const int64_t KRWUnloadDelayNS = 1500 * NSEC_PER_MSEC;
 static const NSTimeInterval KRWLoadAdmissionTimeout = 30.0;
@@ -496,10 +500,12 @@ static BOOL KRWDirectLoadClonedModel(
     SEL _inputsSelector;
     SEL _outputsSelector;
     NSMutableArray *_heldObjects;
+    NSMutableArray<KRWModelUnloadTicket *> *_heldUnloadTickets;
     dispatch_queue_t _cleanupQueue;
     NSLock *_loadAdmissionLock;
     NSCondition *_unloadCondition;
     NSUInteger _pendingUnloads;
+    BOOL _holdUnloads;
     NSUInteger _unloadFailureCount;
     NSString *_lastUnloadFailure;
     NSURL *_modelDirectory;
@@ -662,6 +668,8 @@ static BOOL KRWDirectLoadClonedModel(
             "com.0xjohnny.krw.ane-cleanup", DISPATCH_QUEUE_SERIAL);
         _loadAdmissionLock = [NSLock new];
         _loadAdmissionLock.name = @"com.0xjohnny.krw.ane-load-admission";
+        _heldUnloadTickets = [NSMutableArray array];
+        _holdUnloads = NO;
         _unloadCondition = [NSCondition new];
         _unloadCondition.name = @"com.0xjohnny.krw.ane-unloads";
         _pendingUnloads = 0;
@@ -758,6 +766,23 @@ static BOOL KRWDirectLoadClonedModel(
     ticket.sequence = sequence;
     ticket.tag = tag;
 
+    if (_holdUnloads) {
+        NSArray<KRWModelUnloadTicket *> *flushTickets = nil;
+        @synchronized (self) {
+            if (_heldUnloadTickets.count >= KRWHeldUnloadFlushWatermark - 1) {
+                flushTickets = [_heldUnloadTickets copy];
+                [_heldUnloadTickets removeAllObjects];
+            }
+            [_heldUnloadTickets addObject:ticket];
+        }
+        // Perform the oldest unloads outside the lock. This mirrors the H13
+        // bounded hold-flush that was validated with RemoteCall on A14.
+        for (KRWModelUnloadTicket *held in flushTickets) {
+            [self performUnloadTicket:held reason:@"hold-flush"];
+        }
+        return ticket;
+    }
+
     NSCondition *condition = _unloadCondition;
     [condition lock];
     ++_pendingUnloads;
@@ -790,6 +815,11 @@ static BOOL KRWDirectLoadClonedModel(
     KRWAppendLoadJournal([NSString stringWithFormat:
         @"UNLOAD_REQUEST seq=%lu tag=%@ reason=observed-store",
         (unsigned long)ticket.sequence, ticket.tag]);
+    if (_holdUnloads) {
+        // The ticket is already parked by scheduleUnloadModel; it is
+        // unloaded with reason "hold-release" when the hold ends.
+        return YES;
+    }
     dispatch_async(_cleanupQueue, ^{
         [self performUnloadTicket:ticket reason:@"observed-store"];
     });
@@ -864,6 +894,33 @@ static BOOL KRWDirectLoadClonedModel(
     return YES;
 }
 
+// Hold loaded models instead of scheduling their delayed unloads. The H13
+// RemoteCall path turns this on after draining the transport; the bounded
+// flush above keeps the ANE program-slot usage finite while the session runs.
+- (void)setHoldUnloads:(BOOL)enabled {
+    @synchronized (self) {
+        if (_holdUnloads == enabled) return;
+        _holdUnloads = enabled;
+    }
+    if (enabled) return;
+
+    NSArray<KRWModelUnloadTicket *> *tickets = nil;
+    @synchronized (self) {
+        tickets = [_heldUnloadTickets copy];
+        [_heldUnloadTickets removeAllObjects];
+    }
+    if (!tickets.count) return;
+    NSCondition *condition = _unloadCondition;
+    for (KRWModelUnloadTicket *ticket in tickets) {
+        [condition lock];
+        ++_pendingUnloads;
+        [condition unlock];
+        dispatch_async(_cleanupQueue, ^{
+            [self performUnloadTicket:ticket reason:@"hold-release"];
+        });
+    }
+}
+
 - (BOOL)waitForLoadCapacityWithTimeout:(NSTimeInterval)timeout
                                   error:(NSError **)error {
     NSCondition *condition = nil;
@@ -876,6 +933,7 @@ static BOOL KRWDirectLoadClonedModel(
             @"ANE load admission is unavailable");
         return NO;
     }
+    if (_holdUnloads) return YES;
 
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:timeout];
     [condition lock];

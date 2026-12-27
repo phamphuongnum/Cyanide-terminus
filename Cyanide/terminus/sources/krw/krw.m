@@ -6359,6 +6359,10 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     return [_transport drainPendingUnloadsWithTimeout:timeout error:error];
 }
 
+- (void)setHoldUnloads:(BOOL)enabled {
+    [_transport setHoldUnloads:enabled];
+}
+
 - (BOOL)teardownWithError:(NSError **)error {
     if (_bulkReadSessionActive &&
         ![self endBulkReadSessionWithError:error]) return NO;
