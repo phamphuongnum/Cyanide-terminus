@@ -1563,6 +1563,26 @@ static void RCDiscoverTaskSharedSlideOffset(uint64_t selfTask,
         return;
     }
     uint32_t expected = (uint32_t)dyldSlide;
+    // The H13/A14 kernel layout was observed to cache the slide at task+0x624.
+    // Try that known field first so a normal RemoteCall does not spend over a
+    // hundred slow kernel reads walking the whole candidate window.
+    if (requireTargetMatch) {
+        const uint32_t knownH13Offset = 0x624;
+        uint32_t selfValue = 0, targetValue = 0;
+        NSError *fastError = nil;
+        if (RCRead32(selfTask + knownH13Offset, &selfValue, &fastError,
+                     @"H13 shared-slide self fast") &&
+            RCRead32(targetTask + knownH13Offset, &targetValue, &fastError,
+                     @"H13 shared-slide target fast") &&
+            selfValue == expected && targetValue == expected) {
+            TerminusResolvedTaskSharedSlideOffset = knownH13Offset;
+            (void)KRWDuoRemoteCallOffsetsForCurrentTarget();
+            RCLog(logger,
+                  @"RC DUO H13 SHARED_SLIDE offset=0x%x self=0x%x target=0x%x expected=0x%x source=known",
+                  knownH13Offset, selfValue, targetValue, expected);
+            return;
+        }
+    }
     for (uint64_t off = 0x500; off < 0x700; off += 4) {
         uint32_t selfValue = 0, targetValue = 0;
         NSError *scanError = nil;
