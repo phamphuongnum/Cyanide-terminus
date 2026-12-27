@@ -8,6 +8,11 @@ on:
     branches:
       - test/iphone13,2-selftest-build
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label (macos-26-intel, macos-15-intel, macos-26, macos-15)
+        required: false
+        default: macos-26-intel
 
 permissions:
   contents: read
@@ -19,11 +24,11 @@ concurrency:
 jobs:
   build:
     name: Build unsigned IPA
-    # macos-latest/macos-15 were not handed out inside the 15-minute queue
-    # window. The separate Xcode-labeled hosted pool is the one the validated
-    # Terminus H13 IPA build used.
-    runs-on: xcode-27
-    timeout-minutes: 90
+    # The arm64 macos-* pools were not handed out inside GitHub's 15-minute
+    # acquisition window. The Intel macOS 26 pool built jacobyz211's Cyanide
+    # fork at 15:36 UTC today, so use the same proven runner and build steps.
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 60
 
     steps:
       - name: Checkout repository
@@ -40,26 +45,56 @@ jobs:
             echo "No .gitmodules in this tree; skipping submodules."
           fi
 
-      - name: Select latest Xcode
+      - name: Select Xcode 26 or newer
         run: |
-          XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
-          echo "Selecting $XC"
-          sudo xcode-select -s "$XC"
+          set -euo pipefail
+          if ! xcodebuild -version | grep -q 'Xcode 2[6-9]'; then
+            for candidate in /Applications/Xcode_26.6.app /Applications/Xcode_26.5.app \
+                             /Applications/Xcode_26.4.1.app /Applications/Xcode_26.3.app; do
+              if [ -d "$candidate" ]; then
+                sudo xcode-select -s "$candidate"
+                break
+              fi
+            done
+          fi
+          xcode-select -p
           xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+          xcrun --sdk iphoneos --show-sdk-path
 
       - name: Build unsigned IPA
+        env:
+          CONFIG: Release
+          ARCHS: arm64e
         run: |
-          chmod +x ./build.sh ./scripts/build.sh ./scripts/gen-changelog.sh
+          chmod +x ./scripts/build.sh ./scripts/gen-changelog.sh
           set -o pipefail
-          ./build.sh 2>&1 | tee build.log
+          ./scripts/build.sh 2>&1 | tee build.log
+
+      - name: Verify IPA structure
+        run: |
+          set -euo pipefail
+          IPA="$(ls -1 build/Cyanide-*.ipa | head -n 1)"
+          echo "IPA path: $IPA"
+          ls -lh "$IPA"
+          rm -rf /tmp/ipa-verify && mkdir -p /tmp/ipa-verify
+          unzip -q "$IPA" -d /tmp/ipa-verify
+          test -d /tmp/ipa-verify/Payload/Cyanide.app
+          test -f /tmp/ipa-verify/Payload/Cyanide.app/Cyanide
+          test -f /tmp/ipa-verify/Payload/Cyanide.app/Info.plist
+          lipo -archs /tmp/ipa-verify/Payload/Cyanide.app/Cyanide
+          lipo -archs /tmp/ipa-verify/Payload/Cyanide.app/Cyanide | grep -q 'arm64e'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' /tmp/ipa-verify/Payload/Cyanide.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /tmp/ipa-verify/Payload/Cyanide.app/Info.plist
+          # Both H13 carrier templates must have been swept into the app bundle.
+          test -f /tmp/ipa-verify/Payload/Cyanide.app/read_h13_template.hwx
+          test -f /tmp/ipa-verify/Payload/Cyanide.app/zero_h13_template.hwx
 
       - name: Upload unsigned IPA
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Cyanide-iphone12-selftest
-          path: build/Cyanide.ipa
+          name: Cyanide-iphone12-selftest-unsigned-ipa
+          path: build/Cyanide-*.ipa
           if-no-files-found: error
           retention-days: 7
 
