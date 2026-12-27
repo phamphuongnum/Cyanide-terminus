@@ -19,10 +19,10 @@ concurrency:
 jobs:
   build:
     name: Build unsigned IPA
-    # macos-latest did not hand out a runner inside the queue window. Pin the
-    # still-supported arm64 macOS 15 image and an Xcode that carries the iOS
-    # 26.2 SDK this project's targets require.
-    runs-on: macos-15
+    # macos-latest/macos-15 were not handed out inside the 15-minute queue
+    # window. The separate Xcode-labeled hosted pool is the one the validated
+    # Terminus H13 IPA build used.
+    runs-on: xcode-27
     timeout-minutes: 90
 
     steps:
@@ -40,10 +40,13 @@ jobs:
             echo "No .gitmodules in this tree; skipping submodules."
           fi
 
-      - name: Set up Xcode
-        uses: maxim-lobanov/setup-xcode@v1
-        with:
-          xcode-version: '26.3'
+      - name: Select latest Xcode
+        run: |
+          XC=$(ls -d /Applications/Xcode*.app | sort -V | tail -1)
+          echo "Selecting $XC"
+          sudo xcode-select -s "$XC"
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
 
       - name: Build unsigned IPA
         run: |
