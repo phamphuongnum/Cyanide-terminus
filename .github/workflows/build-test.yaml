@@ -1,0 +1,108 @@
+name: Build Cyanide 2.0.12 iPhone 12 H13 transport test IPA
+
+# The fork's default branch has no build workflow (upstream keeps it out of the
+# public tree). Triggering on a push avoids needing this file on main. Pushing
+# to the test branch rebuilds and replaces the artifact.
+on:
+  push:
+    branches:
+      - test/h13-transport-selftest-2.0.12
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner label (macos-26-intel, macos-15-intel, macos-26, macos-15)
+        required: false
+        default: macos-26-intel
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cyanide-iphone12-h13-transport-2.0.12-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    # The arm64 macos-* pools were not handed out inside GitHub's 15-minute
+    # acquisition window. The Intel macOS 26 pool built jacobyz211's Cyanide
+    # fork at 15:36 UTC today, so use the same proven runner and build steps.
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Check for submodules
+        run: |
+          if [ -f .gitmodules ]; then
+            git submodule update --init --recursive
+          else
+            echo "No .gitmodules in this tree; skipping submodules."
+          fi
+
+      - name: Select Xcode 26 or newer
+        run: |
+          set -euo pipefail
+          if ! xcodebuild -version | grep -q 'Xcode 2[6-9]'; then
+            for candidate in /Applications/Xcode_26.6.app /Applications/Xcode_26.5.app \
+                             /Applications/Xcode_26.4.1.app /Applications/Xcode_26.3.app; do
+              if [ -d "$candidate" ]; then
+                sudo xcode-select -s "$candidate"
+                break
+              fi
+            done
+          fi
+          xcode-select -p
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-path
+
+      - name: Build unsigned IPA
+        env:
+          CONFIG: Release
+          ARCHS: arm64e
+        run: |
+          chmod +x ./scripts/build.sh ./scripts/gen-changelog.sh
+          set -o pipefail
+          ./scripts/build.sh 2>&1 | tee build.log
+
+      - name: Verify IPA structure
+        run: |
+          set -euo pipefail
+          IPA="$(ls -1 build/Cyanide-*.ipa | head -n 1)"
+          echo "IPA path: $IPA"
+          ls -lh "$IPA"
+          rm -rf /tmp/ipa-verify && mkdir -p /tmp/ipa-verify
+          unzip -q "$IPA" -d /tmp/ipa-verify
+          test -d /tmp/ipa-verify/Payload/Cyanide.app
+          test -f /tmp/ipa-verify/Payload/Cyanide.app/Cyanide
+          test -f /tmp/ipa-verify/Payload/Cyanide.app/Info.plist
+          lipo -archs /tmp/ipa-verify/Payload/Cyanide.app/Cyanide
+          lipo -archs /tmp/ipa-verify/Payload/Cyanide.app/Cyanide | grep -q 'arm64e'
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' /tmp/ipa-verify/Payload/Cyanide.app/Info.plist
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' /tmp/ipa-verify/Payload/Cyanide.app/Info.plist
+          # Both H13 carrier templates must have been swept into the app bundle.
+          test -f /tmp/ipa-verify/Payload/Cyanide.app/read_h13_template.hwx
+          test -f /tmp/ipa-verify/Payload/Cyanide.app/zero_h13_template.hwx
+
+      - name: Upload unsigned IPA
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cyanide-2.0.12-h13-transport-selftest-unsigned-ipa
+          path: build/Cyanide-*.ipa
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cyanide-2.0.12-h13-transport-selftest-build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7

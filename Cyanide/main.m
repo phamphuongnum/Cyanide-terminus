@@ -100,6 +100,11 @@ configurationForConnectingSceneSession:(UISceneSession *)session
 int main(int argc, char * argv[]) {
     @autoreleasepool {
         CyanideLanguageInstall();
+        // TEST BRANCH ONLY (test/h13-transport-selftest-2.0.12): enable the
+        // Terminus KRW self-test for a sideloaded launch so the H13 transport
+        // fix can be checked without devicectl launch arguments.
+        [[NSUserDefaults standardUserDefaults]
+            registerDefaults:@{ @"TerminusSelfTest": @YES }];
     }
     // Round 31: FIRST executable statement — before UIApplicationMain, before
     // any app code. If the black-screen-with-no-headers failure reproduces,
