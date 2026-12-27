@@ -7,6 +7,7 @@ The Terminus backend in Cyanide is gated by exact machine/build rows in
 | --- | --- | --- | --- |
 | iPhone 11 / 11 Pro / SE (2nd gen) | 27.2.1 | `24B156` | iPhone 11 Pro: Terminus KRW, kernel-header read, bulk session, and fast SpringBoard lookup validated. RemoteCall init is being ported to the Terminus H12 max/exact carriers; the latest build is awaiting a clean on-device run. `iPhone12,1` / `iPhone12,8` use the same A13 offsets and have allproc anchors, but have not been run in Cyanide. |
 | iPhone 17 Pro Max (`iPhone18,2`) | 27.0.1 | `24A446` | Candidate, not yet runtime-validated in Cyanide |
+| iPhone 12 (`iPhone13,2`) | 27.0.1 | `24A446` | H13 Terminus KRW profile and carriers ported; the Terminus H13 fork's RUN TESTS passed on this physical device. Cyanide admits it only with `-TerminusSelfTest YES`; RemoteCall/tweaks are not ported. |
 
 ## Build
 
@@ -100,6 +101,29 @@ subtype is 10. The profile has **not** been run on hardware yet.
 If the ANE model admission fails, the log will stop before any kernel write.
 The candidate should remain disabled in `terminus_backend.m` until the
 on-device read/write/proof and cleanup pass.
+
+## iPhone 12 (27.0.1, `24A446`) - kernel R/W self-test only
+
+The profile is `iphone13,2-24A446`. Its kernel addresses, H13 carriers
+(`read_h13_template` / `zero_h13_template`), HWX subtype 4 and kernel I/O
+geometry were validated on a physical iPhone 12 with the Terminus H13 fork on
+2026-12-27: KASLR PASS, `write64_exact` PASS, KBULK PROBE PASS and KRW_API
+PROBE PASS, capabilities `0xbff`. The derivation record is
+`device_profiles/iphone13,2-24a446.json`.
+
+Cyanide's A14 RemoteCall, process-viewer and tweak offsets are not ported, so
+`terminus_backend_target_supported()` admits this row only when
+`TerminusSelfTest` is enabled. Launch Cyanide with `-TerminusSelfTest YES`
+(without `-TerminusRemoteCallSelfTest`); the automatic diagnostic should log
+`[TERMINUS] starting profile=iphone13,2-24A446`, complete `krw_init`, open the
+bulk read session, and report `self-test: ... magic=0x100000cfeedfacf PASS`.
+The `TerminusPidHashSelfTest` and `TerminusVMDump` launch flags still contain
+offset constants for other builds; do not use them on this device.
+
+The Cyanide integration itself has not yet been run on hardware. If startup
+stops at KASLR, the pinned `24A446` firmware URL in
+`third_party/libgrabkernel2/src/appledb.m` is the path to check. If it stops at
+ANE initialization, capture the first `KRW`/`HWX_LAYOUT` failure line.
 
 ## What is not yet ported
 
