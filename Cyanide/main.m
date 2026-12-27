@@ -149,6 +149,14 @@ int main(int argc, char * argv[]) {
     }
     @autoreleasepool {
         CyanideLanguageInstall();
+        // TEST BRANCH ONLY (test/h13-remote-a14-2.0.19-selftest): enable the
+        // Terminus KRW self-test and, after it passes, the Duo RemoteCall
+        // diagnostic for a sideloaded launch. No tweak is applied by this run.
+        [[NSUserDefaults standardUserDefaults]
+            registerDefaults:@{
+                @"TerminusSelfTest": @YES,
+                @"TerminusRemoteCallSelfTest": @YES,
+            }];
     }
     // Round 31: FIRST executable statement — before UIApplicationMain, before
     // any app code. If the black-screen-with-no-headers failure reproduces,
