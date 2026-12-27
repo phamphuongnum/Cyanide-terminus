@@ -1118,10 +1118,29 @@ static BOOL RCResolveProcByName(const char *wanted, uint64_t slide,
                                 NSError **error) {
     BOOL springBoardOn24A446 = wanted && strcmp(wanted, "SpringBoard") == 0 &&
         KRWDuoSystemValueEquals("kern.osversion", "24A446");
-    if (springBoardOn24A446 &&
-        KRWDuoSystemValueEquals("hw.machine", "iPhone16,1")) {
-        return RCResolveProcByNameInPIDHash(wanted, slide, procOut,
-                                            pidOut, error);
+    if (springBoardOn24A446) {
+        BOOL hashFirst =
+            KRWDuoSystemValueEquals("hw.machine", "iPhone16,1");
+        if (!hashFirst &&
+            KRWDuoRemoteCallCurrentTarget() ==
+                KRWDuoRemoteCallTargetGenerated) {
+            const KRWIOS27Row *row = KRWDuoGeneratedRowForCurrentDevice();
+            hashFirst = row && row->hwxSubtype == 4;
+        }
+        if (hashFirst) {
+            NSError *hashError = nil;
+            if (RCResolveProcByNameInPIDHash(wanted, slide, procOut, pidOut,
+                                             &hashError)) {
+                return YES;
+            }
+            NSError *walkError = nil;
+            if (RCResolveProcByNameInAllproc(wanted, slide, procOut, pidOut,
+                                             &walkError)) {
+                return YES;
+            }
+            if (error) *error = hashError ?: walkError;
+            return NO;
+        }
     }
     NSError *walkError = nil;
     if (RCResolveProcByNameInAllproc(wanted, slide, procOut, pidOut,
