@@ -629,6 +629,10 @@ KRWDuoRemoteCallOffsetsForCurrentTarget(void)
         if (TerminusResolvedThreadROTaskOffset) {
             offsets.thread_ro_task = TerminusResolvedThreadROTaskOffset;
         }
+        if (TerminusResolvedTaskSharedSlideOffset) {
+            offsets.task_shared_region_slide =
+                TerminusResolvedTaskSharedSlideOffset;
+        }
         return &offsets;
     }
     return NULL;
