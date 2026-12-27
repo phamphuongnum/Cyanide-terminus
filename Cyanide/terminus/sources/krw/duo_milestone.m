@@ -77,6 +77,9 @@ _Static_assert(sizeof(RCDuoProcBSDInfo) == 136,
 extern int proc_pidinfo(int, int, uint64_t, void *, int);
 
 static NSString *const KRWDuoRCErrorDomain = @"com.0xjohnny.krw.duo-rc";
+static NSString *const kRCH13SpringBoardPIDDefaultsKey =
+    @"CyanideTerminusSpringBoardPID";
+static const pid_t kRCH13DefaultSpringBoardPID = 37;
 
 static const uint64_t kDuoVAMask = 0x3ffffffffffULL;
 static const uint64_t kDuoVASign = 0x20000000000ULL;
@@ -11006,6 +11009,17 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay, BOOL runFiveIcon,
     RCLog(logger, @"RC DUO BEGIN slide=0x%016llx", info.kernelSlide);
     if (runOverlay && progress) progress(0);
     pid_t springBoardPID = RCTargetPIDFromArguments();
+    BOOL springBoardPIDHinted = NO;
+    if (springBoardPID <= 1 && krw_duo_h13_remote_target()) {
+        // H13/A14: avoid the multi-minute allproc name walk. Use the PID
+        // cached by a previous successful session, or SpringBoard's usual
+        // early PID, and validate p_comm below before trusting it.
+        NSInteger cached = [[NSUserDefaults standardUserDefaults]
+            integerForKey:kRCH13SpringBoardPIDDefaultsKey];
+        springBoardPID = cached > 1 ? (pid_t)cached
+                                    : kRCH13DefaultSpringBoardPID;
+        springBoardPIDHinted = YES;
+    }
     if (!RCReadSessionBegin(&operationError,
                             @"remote-call discovery")) goto cleanup;
     readSessionOpen = YES;
@@ -11013,11 +11027,31 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay, BOOL runFiveIcon,
                             &operationError)) goto cleanup;
     if (springBoardPID > 1) {
         if (!RCResolveProcByPID(springBoardPID, info.kernelSlide,
-                                &targetProc, &operationError)) goto cleanup;
-    } else if (!RCResolveProcByName("SpringBoard", info.kernelSlide,
-                                    &targetProc, &springBoardPID,
-                                    &operationError)) {
-        goto cleanup;
+                                &targetProc, &operationError)) {
+            if (!springBoardPIDHinted) goto cleanup;
+            operationError = nil;
+            springBoardPID = -1;
+        } else if (springBoardPIDHinted) {
+            char hintName[17] = {0};
+            NSError *hintNameError = nil;
+            BOOL hintNameOK =
+                RCRead(targetProc + o->proc_name, hintName,
+                       sizeof(hintName) - 1, &hintNameError,
+                       @"SpringBoard PID hint proc name") &&
+                strcmp(hintName, "SpringBoard") == 0;
+            if (!hintNameOK) {
+                RCLog(logger,
+                      @"RC DUO PROC-FIND hint pid=%d was not SpringBoard; falling back to name walk",
+                      (int)springBoardPID);
+                springBoardPID = -1;
+                operationError = nil;
+            }
+        }
+    }
+    if (springBoardPID <= 1) {
+        if (!RCResolveProcByName("SpringBoard", info.kernelSlide,
+                                 &targetProc, &springBoardPID,
+                                 &operationError)) goto cleanup;
     }
     RCDeriveProcTaskOffset(selfProc);
     RCDeriveProcTaskOffset(targetProc);
@@ -11644,6 +11678,10 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay, BOOL runFiveIcon,
     success = YES;
 
 cleanup:
+    if (success && krw_duo_h13_remote_target() && springBoardPID > 1) {
+        [[NSUserDefaults standardUserDefaults]
+            setInteger:springBoardPID forKey:kRCH13SpringBoardPIDDefaultsKey];
+    }
     if (readSessionOpen) {
         NSError *sessionError = nil;
         if (RCReadSessionEnd(&sessionError,
