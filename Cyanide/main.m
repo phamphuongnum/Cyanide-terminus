@@ -100,6 +100,12 @@ configurationForConnectingSceneSession:(UISceneSession *)session
 int main(int argc, char * argv[]) {
     @autoreleasepool {
         CyanideLanguageInstall();
+        // TEST BRANCH ONLY (test/iphone13,2-selftest-build): sideloaded apps
+        // cannot receive Xcode's launch arguments, so enable the Terminus
+        // diagnostic by default. The H13 backend row is still gated by this
+        // key, and the normal RemoteCall/tweak paths are not ported for A14.
+        [[NSUserDefaults standardUserDefaults]
+            registerDefaults:@{ @"TerminusSelfTest": @YES }];
     }
     // Round 31: FIRST executable statement — before UIApplicationMain, before
     // any app code. If the black-screen-with-no-headers failure reproduces,
