@@ -474,6 +474,15 @@ BOOL krw_duo_remotecall_milestone_is_supported(void) {
     return KRWDuoRemoteCallOffsetsForCurrentTarget() != NULL;
 }
 
+BOOL krw_duo_h13_remote_target(void) {
+    if (KRWDuoRemoteCallCurrentTarget() !=
+        KRWDuoRemoteCallTargetGenerated) {
+        return NO;
+    }
+    const KRWIOS27Row *row = KRWDuoGeneratedRowForCurrentDevice();
+    return row && row->hwxSubtype == 4;
+}
+
 static void RCLog(krw_log_block_t logger, NSString *format, ...) {
     va_list args;
     va_start(args, format);
@@ -10604,6 +10613,7 @@ static RCDuoGeneralSessionState gRCDuoGeneral;
 static pthread_once_t gRCDuoGeneralInitOnce = PTHREAD_ONCE_INIT;
 static __strong krw_log_block_t gRCDuoGeneralLogger;
 static _Atomic uint64_t gRCDuoGeneralGeneration = 0;
+static BOOL gRCDuoGeneralHoldUnloads;
 
 static void RCDuoGeneralInitOnce(void) {
     pthread_mutex_init(&gRCDuoGeneral.apiMutex, NULL);
@@ -11775,6 +11785,13 @@ static void *RCDuoGeneralThreadMain(void *argument) {
     return NULL;
 }
 
+static void RCDuoGeneralReleaseHeldUnloads(void) {
+    if (!gRCDuoGeneralHoldUnloads) return;
+    gRCDuoGeneralHoldUnloads = NO;
+    krw_set_hold_unloads(0);
+    (void)krw_transport_quiesce(180000);
+}
+
 BOOL krw_duo_general_session_start(krw_log_block_t logger,
                                    NSError **error) {
     pthread_once(&gRCDuoGeneralInitOnce, RCDuoGeneralInitOnce);
@@ -11801,9 +11818,18 @@ BOOL krw_duo_general_session_start(krw_log_block_t logger,
     gRCDuoGeneral.targetPID = 0;
     gRCDuoGeneral.generation = 0;
     gRCDuoGeneralLogger = logger;
+    // H13/A14 keeps its compiler-clone models held across the persistent
+    // RemoteCall session so delayed unloads cannot race the clone loads.
+    // Other targets keep their existing unload behaviour.
+    if (krw_duo_h13_remote_target()) {
+        (void)krw_transport_quiesce(30000);
+        krw_set_hold_unloads(1);
+        gRCDuoGeneralHoldUnloads = YES;
+    }
     int createResult = pthread_create(&gRCDuoGeneral.thread, NULL,
                                       RCDuoGeneralThreadMain, NULL);
     if (createResult != 0) {
+        RCDuoGeneralReleaseHeldUnloads();
         gRCDuoGeneral.threadStarted = NO;
         gRCDuoGeneral.failed = YES;
         RCDuoGeneralStoreErrorLocked(192, RCError(192,
@@ -11839,6 +11865,7 @@ BOOL krw_duo_general_session_start(krw_log_block_t logger,
     pthread_mutex_unlock(&gRCDuoGeneral.mutex);
     gRCDuoGeneralLogger = nil;
     pthread_mutex_unlock(&gRCDuoGeneral.apiMutex);
+    RCDuoGeneralReleaseHeldUnloads();
     if (error) *error = RCError(failureCode,
         [NSString stringWithUTF8String:failureMessage] ?:
             @"Duo general session failed");
@@ -11852,6 +11879,7 @@ void krw_duo_general_session_stop(void) {
     if (!gRCDuoGeneral.threadStarted) {
         pthread_mutex_unlock(&gRCDuoGeneral.mutex);
         pthread_mutex_unlock(&gRCDuoGeneral.apiMutex);
+        RCDuoGeneralReleaseHeldUnloads();
         return;
     }
     gRCDuoGeneral.stop = YES;
@@ -11868,6 +11896,7 @@ void krw_duo_general_session_stop(void) {
     pthread_mutex_unlock(&gRCDuoGeneral.mutex);
     gRCDuoGeneralLogger = nil;
     pthread_mutex_unlock(&gRCDuoGeneral.apiMutex);
+    RCDuoGeneralReleaseHeldUnloads();
 }
 
 BOOL krw_duo_general_session_active(void) {

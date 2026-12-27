@@ -8,6 +8,9 @@ NS_ASSUME_NONNULL_BEGIN
 /// True only for exact, statically verified arm64e.x1 layouts.
 FOUNDATION_EXPORT BOOL krw_duo_remotecall_milestone_is_supported(void);
 
+/// True for the generated H13/A14 RemoteCall rows (iPhone 12 family).
+FOUNDATION_EXPORT BOOL krw_duo_h13_remote_target(void);
+
 /// Layout-correct pointer helpers for the worker-side TRO script.
 FOUNDATION_EXPORT BOOL RCDuoWorkerIsKernelPointer(uint64_t value);
 FOUNDATION_EXPORT uint64_t RCDuoWorkerCanonicalizePointer(uint64_t raw);
