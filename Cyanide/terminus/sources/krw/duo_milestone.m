@@ -1,5 +1,6 @@
 #import "duo_milestone.h"
 #import "../../../kexploit/terminus_backend.h"
+#import "../../../kexploit/kutils.h"
 
 #import "offsets_24a94425.h"
 
@@ -11049,6 +11050,10 @@ static BOOL RCRunDuoRemoteCall(BOOL runOverlay, BOOL runFiveIcon,
     readSessionOpen = YES;
     if (!RCResolveProcByPID(getpid(), info.kernelSlide, &selfProc,
                             &operationError)) goto cleanup;
+    // H13: hand the PID-hash result to the common kutils cache. Without this,
+    // the font overwrite path later calls proc_self(), misses kernproc_global,
+    // and walks allproc from its head on the slow ANE carrier.
+    kutils_cache_self_proc(selfProc);
     if (springBoardPID > 1) {
         if (!RCResolveProcByPID(springBoardPID, info.kernelSlide,
                                 &targetProc, &operationError)) {
