@@ -9,6 +9,7 @@
 
 #import "font_overwrite.h"
 #import "font_patcher.h"
+#import "../terminus/sources/krw/duo_milestone.h"
 #import "remote_objc.h"
 #import <signal.h>
 #import "../LogTextView.h"
@@ -256,6 +257,17 @@ static bool fontow_write_file_cache(NSString *path, NSData *data, NSString **why
 // again and they load the font as it is now.
 static void fontow_restart_font_users(void)
 {
+    // H13/A14: procmgr_list() first has to build the KSAFE kernel_map entry
+    // snapshot, which walks the whole map with one slow KRW read per entry
+    // (tens of seconds each here).  The font file has already been written
+    // into the in-memory file cache at this point; a respring reloads
+    // SpringBoard/apps with the new font.  Skip the process-list restart so
+    // the apply returns instead of appearing hung.  A reboot restores the
+    // sealed original but does not persist this in-memory overwrite.
+    if (krw_duo_h13_remote_target()) {
+        printf("[FONTOW] H13: skipping font-holder process list; respring to apply the in-memory font\n");
+        return;
+    }
     static procmgr_entry_t entries[2048];
     int n = procmgr_list(entries, 2048);
     for (int i = 0; i < n; i++) {

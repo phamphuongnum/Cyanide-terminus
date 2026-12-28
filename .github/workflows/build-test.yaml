@@ -1,4 +1,4 @@
-name: Build Cyanide 2.0.25 iPhone 12 H13 no-helper clean IPA
+name: Build Cyanide 2.0.25 iPhone 12 H13 no-helper font-workaround IPA
 
 # The fork's default branch has no build workflow (upstream keeps it out of the
 # public tree). Triggering on a push avoids needing this file on main. Pushing
@@ -93,7 +93,7 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: Cyanide-2.0.25-h13-nohelper-clean-unsigned-ipa
+          name: Cyanide-2.0.25-h13-nohelper-fontfix-unsigned-ipa
           path: build/Cyanide-*.ipa
           if-no-files-found: error
           retention-days: 7
@@ -102,7 +102,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: Cyanide-2.0.25-h13-nohelper-clean-build-log
+          name: Cyanide-2.0.25-h13-nohelper-fontfix-build-log
           path: build.log
           if-no-files-found: ignore
           retention-days: 7
