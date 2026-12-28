@@ -24,6 +24,7 @@
 #import "kexploit/terminus_backend.h"
 #import "kexploit/terminus_duo_selftest.h"
 #import "kexploit/krw.h"
+#import "terminus/sources/krw/duo_milestone.h"
 #import "tweaks/sbcustomizer.h"
 #import "tweaks/location_services.h"
 #import "tweaks/app_switcher.h"
@@ -13649,6 +13650,14 @@ static uint64_t pm_root_call(RemoteCallSession *s, int timeoutMS, const char *fn
 // old and new bulk sessions never overlap in one boot.
 bool terminus_backend_install_helper_with_handoff(bool handoff)
 {
+    // The persistent helper is installed through a launchd RemoteCall.  On
+    // H13/A14 the slow kernel-read transport makes that init exceed the 60 s
+    // RemoteCall watchdog; the H13 Duo session is not helper-aware yet, so
+    // keep this target on the local-session path until that is implemented.
+    if (krw_duo_h13_remote_target()) {
+        printf("[TERMINUS] persistence helper disabled on H13/A14\n");
+        return false;
+    }
     if (terminus_backend_is_helper_process() ||
         terminus_backend_is_helper_client()) {
         return true;
