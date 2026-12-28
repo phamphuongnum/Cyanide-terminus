@@ -11914,9 +11914,12 @@ BOOL krw_duo_general_session_start(krw_log_block_t logger,
     // RemoteCall session so delayed unloads cannot race the clone loads.
     // Other targets keep their existing unload behaviour.
     if (krw_duo_h13_remote_target()) {
-        (void)krw_transport_quiesce(30000);
+        RCLog(logger, @"RC DUO GENERAL H13 hold setup begin");
+        int quiesceStatus = krw_transport_quiesce(30000);
+        RCLog(logger, @"RC DUO GENERAL H13 quiesce status=%d", quiesceStatus);
         krw_set_hold_unloads(1);
         gRCDuoGeneralHoldUnloads = YES;
+        RCLog(logger, @"RC DUO GENERAL H13 hold set");
     }
     int createResult = pthread_create(&gRCDuoGeneral.thread, NULL,
                                       RCDuoGeneralThreadMain, NULL);
@@ -11934,6 +11937,7 @@ BOOL krw_duo_general_session_start(krw_log_block_t logger,
             @"could not create the Duo general session thread");
         return NO;
     }
+    RCLog(logger, @"RC DUO GENERAL thread started; waiting for ready");
     while (!gRCDuoGeneral.ready && !gRCDuoGeneral.failed) {
         pthread_cond_wait(&gRCDuoGeneral.cond, &gRCDuoGeneral.mutex);
     }

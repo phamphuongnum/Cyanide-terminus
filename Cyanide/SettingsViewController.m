@@ -3424,7 +3424,13 @@ static BOOL settings_ensure_springboard_remote_call_locked(void)
         if (g_springboard_connect_progress) g_springboard_connect_progress();
         log_user("[SESSION] Opening Duo SpringBoard session...\n");
         NSString *duoError = nil;
-        if (TerminusDuoGeneralSessionStart(&duoError)) {
+        // Build-diagnostic: the normal app path passed a nil logger, hiding
+        // every Duo stage while the apply waited for general-session setup.
+        // Mirror those lines into live.log so a silent stall is attributable.
+        void (^duoLogger)(NSString *) = ^(NSString *line) {
+            if (line.length) log_user("[DUO] %s\n", line.UTF8String);
+        };
+        if (TerminusDuoGeneralSessionStartWithLogger(duoLogger, &duoError)) {
             g_springboard_rc_ready = 1;
             g_springboard_session_seen = 1;
             g_springboard_sandbox_escaped = 0;
