@@ -230,78 +230,90 @@ static bool fontow_write_file_cache(NSString *path, NSData *data, NSString **why
     printf("[FONTOW:DBG] bulk session begin status=%d open=%d\n",
            bulkStatus, bulkOpen ? 1 : 0);
 
-    struct VMEntryInfo e = {0};
-    bool entryFound = false;
+    const uint8_t *src = data.bytes;
+    bool ok = false;
     if (krw_duo_h13_remote_target()) {
-        printf("[FONTOW:DBG] direct memory-entry lookup begin address=0x%llx "
-               "size=0x%zx\n", (unsigned long long)(uintptr_t)map, size);
-        entryFound = vm_entry_from_own_mapping(
-            (uint64_t)(uintptr_t)map, size, &e);
-        printf("[FONTOW:DBG] direct memory-entry lookup found=%d "
-               "object=0x%llx offset=0x%llx range=0x%llx-0x%llx\n",
-               entryFound ? 1 : 0, (unsigned long long)e.object,
-               (unsigned long long)e.offset, (unsigned long long)e.start,
-               (unsigned long long)e.end);
+        // KFDFontOverwrite/WDBFontOverwrite method: make the existing
+        // MAP_SHARED font mapping writable in its vm_map_entry, then do the
+        // copy entirely in userspace. No vm_object remap and no per-chunk
+        // kernel round-trips are needed.
+        uint64_t vmMap = fontow_own_vm_map();
+        uint64_t entryAddr = vmMap ?
+            vm_map_find_entry(vmMap, (uint64_t)(uintptr_t)map) : 0;
+        printf("[FONTOW:DBG] h13 entry lookup map=0x%llx entry=0x%llx\n",
+               (unsigned long long)vmMap, (unsigned long long)entryAddr);
+        if (entryAddr && vm_map_entry_allow_write(entryAddr)) {
+            printf("[FONTOW:DBG] h13 entry writable; direct memcpy begin "
+                   "data=0x%zx file=0x%zx\n", data.length, size);
+            if (data.length) memcpy(map, src, data.length);
+            if (size > data.length) {
+                memset(map + data.length, 0, size - data.length);
+            }
+            printf("[FONTOW:DBG] h13 direct memcpy done\n");
+            ok = true;
+        } else {
+            *why = @"Could not make the font mapping writable.";
+        }
     } else {
+        struct VMEntryInfo e = {0};
         uint64_t vmMap = fontow_own_vm_map();
         printf("[FONTOW:DBG] vm map lookup returned 0x%llx\n",
                (unsigned long long)vmMap);
-        entryFound = vmMap && fontow_entry_for(
+        bool entryFound = vmMap && fontow_entry_for(
             vmMap, (uint64_t)(uintptr_t)map, &e);
         printf("[FONTOW:DBG] entry lookup found=%d object=0x%llx "
                "range=0x%llx-0x%llx\n", entryFound ? 1 : 0,
                (unsigned long long)e.object, (unsigned long long)e.start,
                (unsigned long long)e.end);
-    }
-    bool ok = entryFound && e.object &&
-              e.end - e.start >= ((size + page - 1) & ~(page - 1));
-    if (!ok) {
-        *why = krw_duo_h13_remote_target()
-            ? @"The font file's VM object wasn't resolved from its mapping."
-            : @"The font file's object wasn't found in Cyanide's memory map.";
-    }
-    else printf("[FONTOW] %s: %zu bytes, entry 0x%llx-0x%llx object=0x%llx offset=0x%llx\n",
-                cpath, size, e.start, e.end, e.object, e.offset);
-    const uint8_t *src = data.bytes;
-    const size_t chunk = 1u << 20;
-    for (size_t off = 0; ok && off < size; off += chunk) {
-        size_t len = MIN(chunk, ((size - off) + page - 1) & ~(page - 1));
-        uint64_t addr = (uint64_t)(uintptr_t)(map + off);
-        size_t valid = MIN(len, size - off);                       // bytes of the file in this chunk
-        size_t fromData = off < data.length ? MIN(valid, data.length - off) : 0;
-        printf("[FONTOW:DBG] chunk off=0x%zx len=0x%zx begin\n", off, len);
-        struct VMShmem w = vm_map_file_object_range(e.object, e.offset + (addr - e.start), len);
-        printf("[FONTOW:DBG] chunk off=0x%zx map_used=%d local=0x%llx\n", off,
-               w.used ? 1 : 0, (unsigned long long)w.localAddress);
-        if (w.used) {
-            uint8_t *dst = (uint8_t *)(uintptr_t)w.localAddress;
-            if (fromData) memcpy(dst, src + off, fromData);
-            if (valid > fromData) memset(dst + fromData, 0, valid - fromData);
-            vm_shmem_release(&w, len);
-            printf("[FONTOW:DBG] chunk off=0x%zx done\n", off);
-            continue;
+        ok = entryFound && e.object &&
+             e.end - e.start >= ((size + page - 1) & ~(page - 1));
+        if (!ok) {
+            *why = @"The font file's object wasn't found in Cyanide's memory map.";
+        } else {
+            printf("[FONTOW] %s: %zu bytes, entry 0x%llx-0x%llx "
+                   "object=0x%llx offset=0x%llx\n", cpath, size, e.start,
+                   e.end, e.object, e.offset);
         }
-        // A whole chunk wouldn't map (the object can report a smaller size
-        // than the file): page by page, as the write test did.
-        printf("[FONTOW] chunk at 0x%zx (0x%zx bytes) didn't map; page by page\n", off, len);
-        for (size_t p = 0; p < valid; p += page) {
-            printf("[FONTOW:DBG] page off=0x%zx begin\n", off + p);
-            struct VMShmem pw = vm_map_file_object_range(e.object, e.offset + (addr - e.start) + p, page);
-            printf("[FONTOW:DBG] page off=0x%zx map_used=%d\n", off + p,
-                   pw.used ? 1 : 0);
-            if (!pw.used) {
-                printf("[FONTOW] page at 0x%zx didn't map either\n", off + p);
-                *stoppedAt = off + p;
-                *why = @"A page of the font couldn't be mapped writable.";
-                ok = false;
-                break;
+        const size_t chunk = 1u << 20;
+        for (size_t off = 0; ok && off < size; off += chunk) {
+            size_t len = MIN(chunk, ((size - off) + page - 1) & ~(page - 1));
+            uint64_t addr = (uint64_t)(uintptr_t)(map + off);
+            size_t valid = MIN(len, size - off);
+            size_t fromData = off < data.length ? MIN(valid, data.length - off) : 0;
+            printf("[FONTOW:DBG] chunk off=0x%zx len=0x%zx begin\n", off, len);
+            struct VMShmem w = vm_map_file_object_range(e.object, e.offset + (addr - e.start), len);
+            printf("[FONTOW:DBG] chunk off=0x%zx map_used=%d local=0x%llx\n", off,
+                   w.used ? 1 : 0, (unsigned long long)w.localAddress);
+            if (w.used) {
+                uint8_t *dst = (uint8_t *)(uintptr_t)w.localAddress;
+                if (fromData) memcpy(dst, src + off, fromData);
+                if (valid > fromData) memset(dst + fromData, 0, valid - fromData);
+                vm_shmem_release(&w, len);
+                printf("[FONTOW:DBG] chunk off=0x%zx done\n", off);
+                continue;
             }
-            uint8_t *dst = (uint8_t *)(uintptr_t)pw.localAddress;
-            size_t n = MIN(page, valid - p);
-            size_t fromHere = p < fromData ? MIN(n, fromData - p) : 0;
-            if (fromHere) memcpy(dst, src + off + p, fromHere);
-            if (n > fromHere) memset(dst + fromHere, 0, n - fromHere);
-            vm_shmem_release(&pw, page);
+            // A whole chunk wouldn't map (the object can report a smaller size
+            // than the file): page by page, as the write test did.
+            printf("[FONTOW] chunk at 0x%zx (0x%zx bytes) didn't map; page by page\n", off, len);
+            for (size_t p = 0; p < valid; p += page) {
+                printf("[FONTOW:DBG] page off=0x%zx begin\n", off + p);
+                struct VMShmem pw = vm_map_file_object_range(e.object, e.offset + (addr - e.start) + p, page);
+                printf("[FONTOW:DBG] page off=0x%zx map_used=%d\n", off + p,
+                       pw.used ? 1 : 0);
+                if (!pw.used) {
+                    printf("[FONTOW] page at 0x%zx didn't map either\n", off + p);
+                    *stoppedAt = off + p;
+                    *why = @"A page of the font couldn't be mapped writable.";
+                    ok = false;
+                    break;
+                }
+                uint8_t *dst = (uint8_t *)(uintptr_t)pw.localAddress;
+                size_t n = MIN(page, valid - p);
+                size_t fromHere = p < fromData ? MIN(n, fromData - p) : 0;
+                if (fromHere) memcpy(dst, src + off + p, fromHere);
+                if (n > fromHere) memset(dst + fromHere, 0, n - fromHere);
+                vm_shmem_release(&pw, page);
+            }
         }
     }
     printf("[FONTOW:DBG] write loop done ok=%d\n", ok ? 1 : 0);

@@ -386,8 +386,29 @@ struct VMShmem vm_map_remote_page(uint64_t vmMap, uint64_t address)
 bool vm_map_entry_info(uint64_t entryAddr, struct VMEntryInfo *out)
 {
     if (!out || !is_kaddr_valid(entryAddr)) return false;
-    struct vm_map_entry entry = {0};
     uint64_t errorsBefore = krw_op_error_count();
+
+    if (SYSTEM_VERSION_GREATER_THAN_OR_EQUAL_TO(@"27.0")) {
+        // xnu-13432 compact 64-byte entry: the old vm_map_store/union layout
+        // is gone. The object is a 64-bit pointer tagged with a 2-bit kind.
+        struct vm_map_entry27 entry = {0};
+        kreadbuf(entryAddr, &entry, sizeof(entry));
+        if (krw_op_error_count() != errorsBefore) return false;
+        out->start = entry.links.start;
+        out->end = entry.links.end;
+        out->isSubmap = (entry.vme_object_word & 3ULL) == 3ULL;
+        out->protection = (uint32_t)entry.protection;
+        out->offset = VME_OFFSET(entry.vme_offset);
+        out->object = 0;
+        if ((entry.vme_object_word & 3ULL) == 0 && entry.vme_object_word) {
+            out->object = kutils_decode_kernel_ptr(
+                entry.vme_object_word & ~3ULL);
+            if (!is_kaddr_valid(out->object)) out->object = 0;
+        }
+        return true;
+    }
+
+    struct vm_map_entry entry = {0};
     kreadbuf(entryAddr, &entry, sizeof(entry));
     if (krw_op_error_count() != errorsBefore) return false;
     struct VmPackingParams params = {0};
@@ -403,6 +424,37 @@ bool vm_map_entry_info(uint64_t entryAddr, struct VMEntryInfo *out)
     out->object = entry.is_sub_map ? 0 : vm_unpack_pointer((uint64_t)entry.vme_object_or_delta, &params);
     if (out->object && !is_kaddr_valid(out->object)) out->object = 0;
     return true;
+}
+
+// iOS 27 vm_map_entry27: the final qword at +0x38 packs
+// behavior(2) protection(3) max_protection(4).  Clear and set only those
+// fields; everything else in the word (shared, permanent, no_cache, ...)
+// must remain untouched.  This is the same technique used by
+// WDBFontOverwrite's kernel-R/W fork, which just changes the mapping
+// protections and lets the normal userspace copy run.
+bool vm_map_entry_allow_write(uint64_t entryAddr)
+{
+    if (!is_kaddr_valid(entryAddr)) return false;
+    const uint64_t flagsAddress = entryAddr + 0x38;
+    const uint64_t protectionMask =
+        (UINT64_C(0x7) << 4) | (UINT64_C(0xf) << 8);
+    const uint64_t writable =
+        (UINT64_C(0x3) << 4) | (UINT64_C(0x3) << 8);
+    uint64_t flags = kread64(flagsAddress);
+    if (!flags || flags == UINT64_MAX) {
+        printf("[VM] entry27 allow-write: unreadable flags at %#llx: %#llx\n",
+               (unsigned long long)flagsAddress,
+               (unsigned long long)flags);
+        return false;
+    }
+    uint64_t updated = (flags & ~protectionMask) | writable;
+    if (updated != flags) kwrite64(flagsAddress, updated);
+    uint64_t observed = kread64(flagsAddress);
+    printf("[VM] entry27 allow-write entry=%#llx flags=%#llx -> %#llx "
+           "observed=%#llx\n", (unsigned long long)entryAddr,
+           (unsigned long long)flags, (unsigned long long)updated,
+           (unsigned long long)observed);
+    return (observed & protectionMask) == writable;
 }
 
 // A mach_make_memory_entry_64() handle on an already-mapped range carries a

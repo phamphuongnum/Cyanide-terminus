@@ -131,7 +131,11 @@ struct VMEntryInfo {
     bool isSubmap;
 };
 void vm_map_iterate_entries(uint64_t vm_map_ptr, void (^itBlock)(uint64_t start, uint64_t end, uint64_t entry, BOOL *stop));
+uint64_t vm_map_find_entry(uint64_t vm_map_ptr, uint64_t address);
 bool vm_map_entry_info(uint64_t entryAddr, struct VMEntryInfo *out);
+// iOS 27: set protection/max_protection of a vm_map_entry27 to RW so the
+// userspace mapping can be written through directly (no vm_object remap).
+bool vm_map_entry_allow_write(uint64_t entryAddr);
 // Resolve the VM object and object offset behind a range already mapped in
 // this task via a memory-entry port, without walking the vm_map entry list.
 bool vm_entry_from_own_mapping(uint64_t address, uint64_t len,
