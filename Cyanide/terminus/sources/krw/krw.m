@@ -218,6 +218,11 @@ typedef struct {
 } KRWSocketTarget;
 
 static const KRWSocketTarget kSocketTargets[] = {
+    // H13/A14 iPhone13,2 on 27.0.1 (24A446). These four unslid addresses come
+    // from Terminus's derived 24A446 kernel layout for this exact target.
+    {"iphone13,2-24a446", 0xfffffff00ad73288ULL,
+     0xfffffff007c53540ULL, 0xfffffff007c53548ULL,
+     0xfffffff00ad343b8ULL},
     {"ipad16,1-24B156", 0xfffffff00b4642e8ULL,
      0xfffffff007d9b8c8ULL, 0xfffffff007d9b8d0ULL,
      0xfffffff00b424478ULL},

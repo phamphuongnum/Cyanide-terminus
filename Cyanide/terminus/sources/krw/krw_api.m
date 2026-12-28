@@ -365,8 +365,19 @@ int krw_kread_bulk_session_begin(void) {
                 @"bulk session requested before KRW initialization");
         }
         if ([gContext supportsStableSocketCarrier]) {
-            return SetError(KRWStatusInvalidArgument,
-                @"bulk ANE session is unavailable after socket carrier setup");
+            // The socket is already the fast carrier. Keep the legacy
+            // begin/end protocol as a no-op so Duo's read-session wrappers
+            // continue to work; kreadbuf/kwritebuf route through the socket
+            // before they ever inspect the bulk-session flag.
+            if (![gContext isStableSocketCarrierActive]) {
+                return SetError(KRWStatusNotReady,
+                    @"stable socket carrier is not ready for bulk session");
+            }
+            gLastError = @"";
+            [gContext recordAPIEvent:[NSString stringWithFormat:
+                @"KRW_API bulk_session_begin PASS route=socket-noop elapsed_ms=%llu",
+                ElapsedMilliseconds(start)]];
+            return KRWStatusOK;
         }
         NSError *error = nil;
         if (![gContext beginBulkReadSessionWithError:&error]) {
@@ -395,6 +406,13 @@ int krw_kread_bulk_session_end(void) {
             return SetError(KRWStatusNotReady,
                 @"bulk cleanup requested without a context");
         }
+        if ([gContext supportsStableSocketCarrier]) {
+            gLastError = @"";
+            [gContext recordAPIEvent:[NSString stringWithFormat:
+                @"KRW_API bulk_session_end PASS route=socket-noop elapsed_ms=%llu",
+                ElapsedMilliseconds(start)]];
+            return KRWStatusOK;
+        }
         NSError *error = nil;
         if (![gContext endBulkReadSessionWithError:&error]) {
             return SetError(KRWStatusPrimitiveFailed,
@@ -422,8 +440,39 @@ int krw_kmax64(uint64_t address, uint64_t value) {
             return SetError(KRWStatusNotReady, @"kmax64 before krw_init");
         }
         if ([gContext supportsStableSocketCarrier]) {
-            return SetError(KRWStatusInvalidArgument,
-                @"atomic kmax64 is unavailable after ANE stops");
+            if ((address & 7) != 0) {
+                return SetError(KRWStatusInvalidArgument,
+                    @"kmax64 requires an aligned qword");
+            }
+            if (![gContext isStableSocketCarrierActive]) {
+                return SetError(KRWStatusNotReady,
+                    @"stable socket carrier is not ready for kmax64");
+            }
+            NSError *socketError = nil;
+            uint64_t current = 0;
+            if (![gContext socketCarrierReadAtAddress:address
+                                               output:&current
+                                                 size:sizeof(current)
+                                                error:&socketError]) {
+                return SetError(KRWStatusPrimitiveFailed,
+                    [NSString stringWithFormat:@"kmax64 %@ read failed: %@",
+                        Hex64(address), socketError.localizedDescription ?:
+                            gContext.lastError]);
+            }
+            if (current < value &&
+                ![gContext socketCarrierWriteAtAddress:address input:&value
+                                                 size:sizeof(value)
+                                                error:&socketError]) {
+                return SetError(KRWStatusPrimitiveFailed,
+                    [NSString stringWithFormat:@"kmax64 %@ write failed: %@",
+                        Hex64(address), socketError.localizedDescription ?:
+                            gContext.lastError]);
+            }
+            gLastError = @"";
+            [gContext recordAPIEvent:[NSString stringWithFormat:
+                @"KRW_API kmax64 PASS address=%@ value=%@ route=socket max elapsed_ms=%llu",
+                Hex64(address), Hex64(value), ElapsedMilliseconds(start)]];
+            return KRWStatusOK;
         }
         NSError *error = nil;
         if (![gContext write64MaxAtAddress:address value:value
@@ -549,6 +598,27 @@ int krw_kwrite64_observed(uint64_t address, uint64_t value) {
         if ((address & 7) != 0) {
             return SetError(KRWStatusInvalidArgument,
                 @"kwrite64_observed requires an aligned qword");
+        }
+        if ([gContext supportsStableSocketCarrier]) {
+            if (![gContext isStableSocketCarrierActive]) {
+                return SetError(KRWStatusNotReady,
+                    @"stable socket carrier is not ready for kwrite64_observed");
+            }
+            NSError *socketError = nil;
+            if (![gContext socketCarrierWriteAtAddress:address input:&value
+                                                 size:sizeof(value)
+                                                error:&socketError]) {
+                return SetError(KRWStatusPrimitiveFailed,
+                    [NSString stringWithFormat:
+                        @"kwrite64_observed %@ failed: %@", Hex64(address),
+                        socketError.localizedDescription ?:
+                            gContext.lastError]);
+            }
+            gLastError = @"";
+            [gContext recordAPIEvent:[NSString stringWithFormat:
+                @"KRW_API kwrite64_observed PASS address=%@ route=socket elapsed_ms=%llu",
+                Hex64(address), ElapsedMilliseconds(start)]];
+            return KRWStatusOK;
         }
         if (!gContext.isBulkReadSessionActive) {
             return SetError(KRWStatusNotReady,
