@@ -142,24 +142,42 @@ static uint64_t fontow_own_vm_map(void)
         // minutes and blocked every font write before it reached the cache.
         // This is our OWN task, so its proc pointer is already available from
         // proc_self(); no list/identity sweep is needed.
+        printf("[FONTOW:DBG] own vm map: proc_self begin\n");
         kproc = proc_self();
+        printf("[FONTOW:DBG] own vm map: proc_self kproc=0x%llx\n",
+               (unsigned long long)kproc);
     } else {
         char comm[64] = {0};
         if (procmgr_identity_for_pid(getpid(), comm, sizeof(comm), &kproc) != 0) return 0;
     }
     if (!kproc) return 0;
+    printf("[FONTOW:DBG] own vm map: proc_task begin\n");
     uint64_t task = proc_task(kproc);
-    return task ? task_get_vm_map(task) : 0;
+    printf("[FONTOW:DBG] own vm map: task=0x%llx\n", (unsigned long long)task);
+    if (!task) return 0;
+    uint64_t vmMap = task_get_vm_map(task);
+    printf("[FONTOW:DBG] own vm map: map=0x%llx\n", (unsigned long long)vmMap);
+    return vmMap;
 }
 
 static bool fontow_entry_for(uint64_t map, uint64_t address, struct VMEntryInfo *out)
 {
     __block bool found = false;
+    __block uint32_t scanned = 0;
+    printf("[FONTOW:DBG] vm scan begin map=0x%llx address=0x%llx\n",
+           (unsigned long long)map, (unsigned long long)address);
     vm_map_iterate_entries(map, ^(uint64_t start, uint64_t end, uint64_t entry, BOOL *stop) {
+        scanned++;
+        printf("[FONTOW:DBG] vm entry #%u 0x%llx-0x%llx ptr=0x%llx\n",
+               scanned, (unsigned long long)start, (unsigned long long)end,
+               (unsigned long long)entry);
         if (address < start || address >= end) return;
         found = vm_map_entry_info(entry, out);
+        printf("[FONTOW:DBG] vm entry matched info=%d\n", found ? 1 : 0);
         *stop = YES;
     });
+    printf("[FONTOW:DBG] vm scan done entries=%u found=%d\n", scanned,
+           found ? 1 : 0);
     return found;
 }
 
@@ -195,10 +213,18 @@ static bool fontow_write_file_cache(NSString *path, NSData *data, NSString **why
     volatile uint8_t sink = 0;
     for (size_t off = 0; off < size; off += page) sink ^= map[off];   // fault every page in
     (void)sink;
+    printf("[FONTOW:DBG] file mapped size=%zu pages=%zu\n", size,
+           (size + page - 1) / page);
 
     uint64_t vmMap = fontow_own_vm_map();
-    struct VMEntryInfo e;
-    bool ok = vmMap && fontow_entry_for(vmMap, (uint64_t)(uintptr_t)map, &e) && e.object &&
+    printf("[FONTOW:DBG] vm map lookup returned 0x%llx\n",
+           (unsigned long long)vmMap);
+    struct VMEntryInfo e = {0};
+    bool entryFound = vmMap && fontow_entry_for(vmMap, (uint64_t)(uintptr_t)map, &e);
+    printf("[FONTOW:DBG] entry lookup found=%d object=0x%llx range=0x%llx-0x%llx\n",
+           entryFound ? 1 : 0, (unsigned long long)e.object,
+           (unsigned long long)e.start, (unsigned long long)e.end);
+    bool ok = entryFound && e.object &&
               e.end - e.start >= ((size + page - 1) & ~(page - 1));
     if (!ok) *why = @"The font file's object wasn't found in Cyanide's memory map.";
     else printf("[FONTOW] %s: %zu bytes, entry 0x%llx-0x%llx object=0x%llx offset=0x%llx\n",
@@ -210,19 +236,26 @@ static bool fontow_write_file_cache(NSString *path, NSData *data, NSString **why
         uint64_t addr = (uint64_t)(uintptr_t)(map + off);
         size_t valid = MIN(len, size - off);                       // bytes of the file in this chunk
         size_t fromData = off < data.length ? MIN(valid, data.length - off) : 0;
+        printf("[FONTOW:DBG] chunk off=0x%zx len=0x%zx begin\n", off, len);
         struct VMShmem w = vm_map_file_object_range(e.object, e.offset + (addr - e.start), len);
+        printf("[FONTOW:DBG] chunk off=0x%zx map_used=%d local=0x%llx\n", off,
+               w.used ? 1 : 0, (unsigned long long)w.localAddress);
         if (w.used) {
             uint8_t *dst = (uint8_t *)(uintptr_t)w.localAddress;
             if (fromData) memcpy(dst, src + off, fromData);
             if (valid > fromData) memset(dst + fromData, 0, valid - fromData);
             vm_shmem_release(&w, len);
+            printf("[FONTOW:DBG] chunk off=0x%zx done\n", off);
             continue;
         }
         // A whole chunk wouldn't map (the object can report a smaller size
         // than the file): page by page, as the write test did.
         printf("[FONTOW] chunk at 0x%zx (0x%zx bytes) didn't map; page by page\n", off, len);
         for (size_t p = 0; p < valid; p += page) {
+            printf("[FONTOW:DBG] page off=0x%zx begin\n", off + p);
             struct VMShmem pw = vm_map_file_object_range(e.object, e.offset + (addr - e.start) + p, page);
+            printf("[FONTOW:DBG] page off=0x%zx map_used=%d\n", off + p,
+                   pw.used ? 1 : 0);
             if (!pw.used) {
                 printf("[FONTOW] page at 0x%zx didn't map either\n", off + p);
                 *stoppedAt = off + p;
@@ -238,6 +271,7 @@ static bool fontow_write_file_cache(NSString *path, NSData *data, NSString **why
             vm_shmem_release(&pw, page);
         }
     }
+    printf("[FONTOW:DBG] write loop done ok=%d\n", ok ? 1 : 0);
     munmap(map, size);
     if (!ok) return false;
 
