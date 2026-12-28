@@ -10,6 +10,7 @@
 #import "font_overwrite.h"
 #import "font_patcher.h"
 #import "../terminus/sources/krw/duo_milestone.h"
+#import "../terminus/sources/krw/krw.h"
 #import "remote_objc.h"
 #import <signal.h>
 #import "../LogTextView.h"
@@ -168,9 +169,12 @@ static bool fontow_entry_for(uint64_t map, uint64_t address, struct VMEntryInfo 
            (unsigned long long)map, (unsigned long long)address);
     vm_map_iterate_entries(map, ^(uint64_t start, uint64_t end, uint64_t entry, BOOL *stop) {
         scanned++;
-        printf("[FONTOW:DBG] vm entry #%u 0x%llx-0x%llx ptr=0x%llx\n",
-               scanned, (unsigned long long)start, (unsigned long long)end,
-               (unsigned long long)entry);
+        if (scanned == 1 || (scanned % 10) == 0 ||
+            (address >= start && address < end)) {
+            printf("[FONTOW:DBG] vm entry #%u 0x%llx-0x%llx ptr=0x%llx\n",
+                   scanned, (unsigned long long)start, (unsigned long long)end,
+                   (unsigned long long)entry);
+        }
         if (address < start || address >= end) return;
         found = vm_map_entry_info(entry, out);
         printf("[FONTOW:DBG] vm entry matched info=%d\n", found ? 1 : 0);
@@ -215,6 +219,16 @@ static bool fontow_write_file_cache(NSString *path, NSData *data, NSString **why
     (void)sink;
     printf("[FONTOW:DBG] file mapped size=%zu pages=%zu\n", size,
            (size + page - 1) / page);
+
+    // Outside a bulk session every KRW read pays the full ANE carrier
+    // round-trip (about 24 seconds on H13). The VM-entry scan and the chunk
+    // mapping would take tens of minutes even after proc_self() is cached.
+    // The bulk backend accelerates both reads and writes while active; fall
+    // back to the normal path if this profile cannot open it.
+    int bulkStatus = krw_kread_bulk_session_begin();
+    bool bulkOpen = (bulkStatus == KRWStatusOK);
+    printf("[FONTOW:DBG] bulk session begin status=%d open=%d\n",
+           bulkStatus, bulkOpen ? 1 : 0);
 
     uint64_t vmMap = fontow_own_vm_map();
     printf("[FONTOW:DBG] vm map lookup returned 0x%llx\n",
@@ -272,6 +286,15 @@ static bool fontow_write_file_cache(NSString *path, NSData *data, NSString **why
         }
     }
     printf("[FONTOW:DBG] write loop done ok=%d\n", ok ? 1 : 0);
+    if (bulkOpen) {
+        int endStatus = krw_kread_bulk_session_end();
+        printf("[FONTOW:DBG] bulk session end status=%d\n", endStatus);
+        if (endStatus != KRWStatusOK) {
+            ok = false;
+            *stoppedAt = size;
+            *why = @"The font write finished, but the fast KRW session didn't close. Reboot to be safe.";
+        }
+    }
     munmap(map, size);
     if (!ok) return false;
 
