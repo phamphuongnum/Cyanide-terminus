@@ -230,17 +230,36 @@ static bool fontow_write_file_cache(NSString *path, NSData *data, NSString **why
     printf("[FONTOW:DBG] bulk session begin status=%d open=%d\n",
            bulkStatus, bulkOpen ? 1 : 0);
 
-    uint64_t vmMap = fontow_own_vm_map();
-    printf("[FONTOW:DBG] vm map lookup returned 0x%llx\n",
-           (unsigned long long)vmMap);
     struct VMEntryInfo e = {0};
-    bool entryFound = vmMap && fontow_entry_for(vmMap, (uint64_t)(uintptr_t)map, &e);
-    printf("[FONTOW:DBG] entry lookup found=%d object=0x%llx range=0x%llx-0x%llx\n",
-           entryFound ? 1 : 0, (unsigned long long)e.object,
-           (unsigned long long)e.start, (unsigned long long)e.end);
+    bool entryFound = false;
+    if (krw_duo_h13_remote_target()) {
+        printf("[FONTOW:DBG] direct memory-entry lookup begin address=0x%llx "
+               "size=0x%zx\n", (unsigned long long)(uintptr_t)map, size);
+        entryFound = vm_entry_from_own_mapping(
+            (uint64_t)(uintptr_t)map, size, &e);
+        printf("[FONTOW:DBG] direct memory-entry lookup found=%d "
+               "object=0x%llx offset=0x%llx range=0x%llx-0x%llx\n",
+               entryFound ? 1 : 0, (unsigned long long)e.object,
+               (unsigned long long)e.offset, (unsigned long long)e.start,
+               (unsigned long long)e.end);
+    } else {
+        uint64_t vmMap = fontow_own_vm_map();
+        printf("[FONTOW:DBG] vm map lookup returned 0x%llx\n",
+               (unsigned long long)vmMap);
+        entryFound = vmMap && fontow_entry_for(
+            vmMap, (uint64_t)(uintptr_t)map, &e);
+        printf("[FONTOW:DBG] entry lookup found=%d object=0x%llx "
+               "range=0x%llx-0x%llx\n", entryFound ? 1 : 0,
+               (unsigned long long)e.object, (unsigned long long)e.start,
+               (unsigned long long)e.end);
+    }
     bool ok = entryFound && e.object &&
               e.end - e.start >= ((size + page - 1) & ~(page - 1));
-    if (!ok) *why = @"The font file's object wasn't found in Cyanide's memory map.";
+    if (!ok) {
+        *why = krw_duo_h13_remote_target()
+            ? @"The font file's VM object wasn't resolved from its mapping."
+            : @"The font file's object wasn't found in Cyanide's memory map.";
+    }
     else printf("[FONTOW] %s: %zu bytes, entry 0x%llx-0x%llx object=0x%llx offset=0x%llx\n",
                 cpath, size, e.start, e.end, e.object, e.offset);
     const uint8_t *src = data.bytes;

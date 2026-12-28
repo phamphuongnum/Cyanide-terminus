@@ -132,6 +132,10 @@ struct VMEntryInfo {
 };
 void vm_map_iterate_entries(uint64_t vm_map_ptr, void (^itBlock)(uint64_t start, uint64_t end, uint64_t entry, BOOL *stop));
 bool vm_map_entry_info(uint64_t entryAddr, struct VMEntryInfo *out);
+// Resolve the VM object and object offset behind a range already mapped in
+// this task via a memory-entry port, without walking the vm_map entry list.
+bool vm_entry_from_own_mapping(uint64_t address, uint64_t len,
+                               struct VMEntryInfo *out);
 // Maps `len` bytes (page multiple) of `object` at object offset
 // `objectOffset` (page aligned) into this process; release with
 // vm_shmem_release(&shmem, len).

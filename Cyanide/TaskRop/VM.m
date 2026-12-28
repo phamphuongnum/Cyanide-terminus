@@ -405,6 +405,83 @@ bool vm_map_entry_info(uint64_t entryAddr, struct VMEntryInfo *out)
     return true;
 }
 
+// A mach_make_memory_entry_64() handle on an already-mapped range carries a
+// vm_map_copy whose first entry points at the same vm_object/offset as the
+// original mapping.  This is O(1) kernel work instead of walking every map
+// entry on the slow H13 KRW carrier (the scan can stall after ~100 entries).
+bool vm_entry_from_own_mapping(uint64_t address, uint64_t len,
+                               struct VMEntryInfo *out)
+{
+    if (!out) return false;
+    memset(out, 0, sizeof(*out));
+    if (!address || !len) return false;
+    uint64_t rounded = (len + PAGE_SIZE - 1) & ~(uint64_t)(PAGE_SIZE - 1);
+    if (rounded < len || address + rounded < address) return false;
+
+    memory_object_size_t entrySize = (memory_object_size_t)rounded;
+    mach_port_t memoryObject = MACH_PORT_NULL;
+    kern_return_t kr = mach_make_memory_entry_64(
+        mach_task_self(), &entrySize, (memory_object_offset_t)address,
+        VM_PROT_READ, &memoryObject, MACH_PORT_NULL);
+    if (kr != KERN_SUCCESS || !MACH_PORT_VALID(memoryObject)) {
+        printf("[VM] memory-entry port failed at %#llx: kr=0x%x\n",
+               (unsigned long long)address, kr);
+        if (MACH_PORT_VALID(memoryObject))
+            mach_port_deallocate(mach_task_self(), memoryObject);
+        return false;
+    }
+    if (entrySize < (memory_object_size_t)rounded) {
+        printf("[VM] memory-entry port short range at %#llx: %#llx < %#llx\n",
+               (unsigned long long)address,
+               (unsigned long long)entrySize,
+               (unsigned long long)rounded);
+        mach_port_deallocate(mach_task_self(), memoryObject);
+        return false;
+    }
+
+    bool ok = false;
+    uint64_t named = task_get_ipc_port_kobject(task_self(), memoryObject);
+    if (!is_kaddr_valid(named)) {
+        printf("[VM] memory-entry named object invalid: %#llx\n",
+               (unsigned long long)named);
+        goto done;
+    }
+    uint64_t copy = kread64(named + off_vm_named_entry_backing_copy);
+    if (!is_kaddr_valid(copy)) {
+        printf("[VM] memory-entry backing copy invalid: %#llx\n",
+               (unsigned long long)copy);
+        goto done;
+    }
+    // vm_map_copy.cpy_hdr.links.next is the first copied vm_map_entry.
+    uint64_t entryAddr = kread64(copy + off_vm_named_entry_size);
+    if (!is_kaddr_valid(entryAddr)) {
+        printf("[VM] memory-entry first copy entry invalid: %#llx\n",
+               (unsigned long long)entryAddr);
+        goto done;
+    }
+
+    struct VMEntryInfo info = {0};
+    if (!vm_map_entry_info(entryAddr, &info) || !info.object) {
+        printf("[VM] memory-entry copy has no usable object: entry=%#llx "
+               "object=%#llx\n", (unsigned long long)entryAddr,
+               (unsigned long long)info.object);
+        goto done;
+    }
+    uint64_t copyStart = info.start, copyEnd = info.end;
+    info.start = address;
+    info.end = address + rounded;
+    *out = info;
+    printf("[VM] memory-entry object=%#llx offset=%#llx address=%#llx "
+           "copyRange=%#llx-%#llx\n", (unsigned long long)info.object,
+           (unsigned long long)info.offset, (unsigned long long)address,
+           (unsigned long long)copyStart, (unsigned long long)copyEnd);
+    ok = true;
+
+done:
+    mach_port_deallocate(mach_task_self(), memoryObject);
+    return ok;
+}
+
 struct VMShmem vm_map_object_range(uint64_t object, uint64_t objectOffset, uint64_t len)
 {
     // Absolute object offset with a zero entry offset: the copy entry is
@@ -427,4 +504,3 @@ void vm_shmem_release(struct VMShmem *shmem, uint64_t len)
     if (shmem->port) mach_port_deallocate(mach_task_self_, (mach_port_name_t)shmem->port);
     memset(shmem, 0, sizeof(*shmem));
 }
-
