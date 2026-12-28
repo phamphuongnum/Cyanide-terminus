@@ -419,6 +419,20 @@ static void RCDuoHelperExitTrampoline(void *rawResult) {
     pthread_exit(rawResult);
 }
 
+// Wake the blocked TRO helper by taking and releasing the dummy thread's
+// kernel thread mutex.  The old wake vehicle was thread_set_exception_ports
+// with an empty mask, but that syscall also takes the AMFI/exception lock;
+// PerfPowerServices can hold task-policy locks while waiting for AMFI and
+// produce an ABBA deadlock.  thread_get_state takes the same thread mutex
+// without changing any exception state.
+static kern_return_t RCDuoWakeThreadState(mach_port_t threadPort) {
+    arm_thread_state64_t state;
+    memset(&state, 0, sizeof(state));
+    mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
+    return thread_get_state(threadPort, ARM_THREAD_STATE64,
+                            (thread_state_t)&state, &count);
+}
+
 static void *RCDuoMutexWakeThread(void *rawContext) {
     RCDuoMutexWakeContext *context = rawContext;
     atomic_store_explicit(&context->threadPort, mach_thread_self(),
@@ -439,9 +453,7 @@ static void *RCDuoMutexWakeThread(void *rawContext) {
         phase = atomic_load_explicit(&context->phase, memory_order_acquire);
     }
     if (phase == RCDuoMutexWakeRun) {
-        kern_return_t kr = thread_set_exception_ports(
-            context->dummyThread, 0, context->exceptionPort,
-            EXCEPTION_STATE | MACH_EXCEPTION_CODES, ARM_THREAD_STATE64);
+        kern_return_t kr = RCDuoWakeThreadState(context->dummyThread);
         atomic_store_explicit(&context->result, kr, memory_order_relaxed);
         atomic_store_explicit(&context->phase, RCDuoMutexWakeDone,
                               memory_order_release);
@@ -7157,8 +7169,7 @@ static BOOL RCSetExceptionPortWithTRODance(
             if (waitTicks != 0 && (waitTicks % 100) == 0 &&
                 wakeRetries < 3) {
                 ++wakeRetries;
-                kern_return_t retryKR = thread_set_exception_ports(
-                    dummyThreadMach, 0, exceptionPort, behavior, flavor);
+                kern_return_t retryKR = RCDuoWakeThreadState(dummyThreadMach);
                 RCLog(logger,
                     @"RC DUO IO phase=helper-wake-retry attempt=%u result=0x%x",
                     wakeRetries, retryKR);
