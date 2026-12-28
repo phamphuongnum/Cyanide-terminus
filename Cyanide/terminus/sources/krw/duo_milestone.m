@@ -12093,8 +12093,12 @@ BOOL krw_duo_general_write(uint64_t address, const void *buffer, size_t size,
 
 BOOL krw_duo_remotecall_getpid(pid_t *remotePID, krw_log_block_t logger,
                                NSError **error) {
-    return RCRunDuoRemoteCall(NO, NO, NO, NO, NO, nil, remotePID, logger,
-                              error);
+    // H13 cleanup is slow enough that parking SpringBoard's main thread trips
+    // watchdogd. The H13 self-test must exercise the same non-main thread as
+    // the general session, not the oldest/main thread used by other targets.
+    return RCRunDuoRemoteCall(NO, NO, NO, NO,
+                              krw_duo_h13_remote_target(), nil, remotePID,
+                              logger, error);
 }
 
 BOOL krw_duo_remote_call(void (^progress)(NSInteger),
