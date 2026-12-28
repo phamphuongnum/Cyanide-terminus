@@ -134,9 +134,20 @@ static void fontow_set_replaced(FontOWTarget target, bool replaced)
 
 static uint64_t fontow_own_vm_map(void)
 {
-    char comm[64] = {0};
     uint64_t kproc = 0;
-    if (procmgr_identity_for_pid(getpid(), comm, sizeof(comm), &kproc) != 0 || !kproc) return 0;
+    if (krw_duo_h13_remote_target()) {
+        // H13/A14: procmgr_identity_for_pid() now enumerates the complete
+        // mapped-gated process list, which requires the KSAFE kernel_map
+        // snapshot. On this slow read path that snapshot takes tens of
+        // minutes and blocked every font write before it reached the cache.
+        // This is our OWN task, so its proc pointer is already available from
+        // proc_self(); no list/identity sweep is needed.
+        kproc = proc_self();
+    } else {
+        char comm[64] = {0};
+        if (procmgr_identity_for_pid(getpid(), comm, sizeof(comm), &kproc) != 0) return 0;
+    }
+    if (!kproc) return 0;
     uint64_t task = proc_task(kproc);
     return task ? task_get_vm_map(task) : 0;
 }
